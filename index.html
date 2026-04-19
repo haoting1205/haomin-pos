@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>義早 EAT MORNING POS</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌅</text></svg>">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body, #root { height: 100%; width: 100%; overflow: hidden; }
+  body { background: #0c0b0a; }
+  @keyframes fu{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes fi{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes pu{0%,100%{opacity:1}50%{opacity:.5}}
+  @keyframes shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
+  ::selection { background: #f6ce3733; color: #fff; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
+<script>
+// ═══ Firebase Init ═══
+const firebaseConfig = {
+  apiKey: "AIzaSyAk8D1oXTYaq9E1t96bPW-1rMu0EhW1JzQ",
+  authDomain: "haomin-system.firebaseapp.com",
+  databaseURL: "https://haomin-system-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "haomin-system",
+  storageBucket: "haomin-system.firebasestorage.app",
+  messagingSenderId: "348193196599",
+  appId: "1:348193196599:web:3416a4c14ebd871f39cdb2"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+
+// ═══ Firestore Helper ═══
+const DB = {
+  // Orders
+  async saveOrder(order) {
+    try { await db.collection("pos_orders").doc(order.id).set({...order, time: order.time.toISOString()}); } catch(e) { console.warn("Firestore save failed:", e); }
+  },
+  async updateOrderStatus(id, status) {
+    try { await db.collection("pos_orders").doc(id).update({status}); } catch(e) { console.warn("Firestore update failed:", e); }
+  },
+  onOrders(callback) {
+    return db.collection("pos_orders").orderBy("time","desc").limit(100).onSnapshot(snap => {
+      const orders = snap.docs.map(d => {const data=d.data(); data.time=new Date(data.time); return data;});
+      callback(orders);
+    }, err => console.warn("Firestore listen failed:", err));
+  },
+  // Members
+  async saveMembers(members) {
+    try { const batch=db.batch(); members.forEach(m => batch.set(db.collection("pos_members").doc(m.id), m)); await batch.commit(); } catch(e) { console.warn("Firestore members save failed:", e); }
+  },
+  async loadMembers() {
+    try { const snap=await db.collection("pos_members").get(); return snap.docs.map(d=>d.data()); } catch(e) { console.warn("Firestore members load failed:", e); return null; }
+  },
+  // Inventory
+  async saveInventory(inv) {
+    try { const batch=db.batch(); inv.forEach(i => batch.set(db.collection("pos_inventory").doc(i.id), i)); await batch.commit(); } catch(e) { console.warn("Firestore inv save failed:", e); }
+  },
+  async loadInventory() {
+    try { const snap=await db.collection("pos_inventory").get(); return snap.docs.map(d=>d.data()); } catch(e) { console.warn("Firestore inv load failed:", e); return null; }
+  },
+  // Coupons
+  async saveCoupons(cpns) {
+    try { const batch=db.batch(); cpns.forEach(c => batch.set(db.collection("pos_coupons").doc(c.id), c)); await batch.commit(); } catch(e) { console.warn("Firestore cpn save failed:", e); }
+  },
+  async loadCoupons() {
+    try { const snap=await db.collection("pos_coupons").get(); return snap.docs.map(d=>d.data()); } catch(e) { console.warn("Firestore cpn load failed:", e); return null; }
+  },
+};
+window.DB = DB;
+window.db = db;
+</script>
+<script type="text/babel">
+const { useState, useCallback, useRef, useMemo, useEffect } = React;
+
+// ═══ 義早 POS v1.5.0 (Build 004) ═══
+const VERSION={major:1,minor:5,patch:0,build:7,get label(){return`v${this.major}.${this.minor}.${this.patch}`},get full(){return`${this.label} (Build ${String(this.build).padStart(3,"0")})`}};
+const CHANGELOG=[
+{version:"v1.5.0",build:"007",date:"2026-04-15",type:"feature",title:"Level 2 — Firebase雲端 + QR掃碼點餐",changes:["Firebase Firestore 雲端同步(haomin-system專案)","訂單即時同步：多裝置同時操作，資料即時更新","會員/庫存/優惠券：啟動時從雲端載入，異動自動回寫","QR Code掃碼點餐：獨立顧客端頁面(eat-morning-order.html)","QR產生器：一鍵產生12桌+外帶QR Code可列印","雲端連線狀態指示燈：登入畫面/前台側邊欄即時顯示","離線容錯：斷線時降級為本機模式，不影響操作"]},
+{version:"v1.4.0",build:"006",date:"2026-04-15",type:"optimize",title:"義早品牌主題 — 官方色碼套用",changes:["依據UN Design品牌規範手冊套用官方色碼","深暖灰#4c4948 — 結構/文字色","陽光黃#f6ce37 — 主強調色(按鈕/價格/標題)","天空藍#87b9ce — 輔助色(資訊/飲料/連結)","前後台配色統一為暖黑底+品牌三色體系","品牌識別：義早 EAT MORNING | PASTA·BURGER·BRUNCH","門市名稱統一為義早品牌格式","登入畫面品牌視覺強化"]},
+{version:"v1.3.1",build:"005",date:"2026-04-15",type:"feature",title:"後台報表4項功能",changes:["日期區間報表","CSV匯出","跨店合併報表","營業日報/稅務"]},
+{version:"v1.3.0",build:"004",date:"2026-04-15",type:"feature",title:"16 項新功能 (第1批: 前台12項)",changes:["套餐組合點餐","拆帳/分帳結帳","加價購推薦","服務費10%開關","餐點分類色彩","分區出單(工作站)","取餐叫號畫面","點數折抵消費","會員儲值扣款","壽星自動標記","優惠券管理","消費偏好分析"]},
+{version:"v1.2.0",build:"003",date:"2026-04-14",type:"feature",title:"版本管理系統",changes:["版本編號","版本紀錄模組","三處版本顯示"]},
+{version:"v1.1.0",build:"002",date:"2026-04-14",type:"refactor",title:"前後台分離",changes:["雙介面","PIN登入","前台觸控優化","後台資料優化"]},
+{version:"v1.0.0",build:"001",date:"2026-04-14",type:"feature",title:"初始版本",changes:["參照主流POS","點餐收銀","多元支付","KDS","會員","庫存","報表"]},
+];
+const CTM={feature:{l:"新功能",c:"#10b981",i:"✨"},optimize:{l:"優化",c:"#3b82f6",i:"⚡"},fix:{l:"修復",c:"#f59e0b",i:"🔧"},refactor:{l:"重構",c:"#a855f7",i:"🔄"}};
+// ═══ THEME ═══
+const F={bg:"#0c0b0a",s1:"#141312",s2:"#1c1b19",s3:"#252321",bd:"#33302c",ac:"#f6ce37",gn:"#4ade80",rd:"#f87171",bl:"#87b9ce",pu:"#c084fc",cy:"#87b9ce",pk:"#f472b6",og:"#fb923c",t1:"#edebe8",t2:"#8a8785",t3:"#4c4948"};
+const B={bg:"#0d0c0a",s1:"#161412",s2:"#1f1d1a",s3:"#292622",bd:"#3a362f",ac:"#f6ce37",gn:"#4ade80",rd:"#f87171",bl:"#87b9ce",pu:"#c084fc",pk:"#f472b6",og:"#fb923c",t1:"#f0ede8",t2:"#a8a29e",t3:"#6d6560"};
+const ft="'Noto Sans TC',sans-serif",R={s:6,m:10,l:14,x:20};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const f$=n=>`$${n.toLocaleString()}`;
+const fT=d=>d.toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit"});
+const fD=d=>d.toLocaleDateString("zh-TW");
+const gM=()=>String(new Date().getMonth()+1).padStart(2,"0");
+// ═══ DATA ═══
+const CATS=["全部","主食","小菜","飲料","甜點","套餐"];
+const CC={"主食":"#f6ce37","小菜":"#4ade80","飲料":"#87b9ce","甜點":"#f472b6"};
+const STN={"主食":"內場","小菜":"內場","飲料":"飲料站","甜點":"甜點站"};
+const STORES=[{id:"jd",n:"義早交大店"},{id:"ts",n:"義早台積電店"},{id:"hq",n:"總公司"}];
+const MENU=[
+{id:1,n:"經典牛肉麵",p:180,c:65,cat:"主食",e:"🍜",s:50,opts:[{n:"加大",p:30},{n:"加蛋",p:15},{n:"不要香菜",p:0}],bom:[{i:"I01",q:.3},{i:"I09",q:.2}]},
+{id:2,n:"紅燒排骨飯",p:150,c:55,cat:"主食",e:"🍖",s:40,opts:[{n:"加飯",p:10}],bom:[{i:"I02",q:.25},{i:"I03",q:.15}]},
+{id:3,n:"鮮蝦水餃",p:120,c:42,cat:"主食",e:"🥟",s:60,opts:[],bom:[]},
+{id:4,n:"滷肉飯",p:60,c:18,cat:"主食",e:"🍚",s:80,opts:[{n:"加蛋",p:15},{n:"加大",p:15}],bom:[{i:"I10",q:.1},{i:"I03",q:.15}]},
+{id:5,n:"雞腿便當",p:130,c:48,cat:"主食",e:"🍗",s:35,opts:[],bom:[]},
+{id:6,n:"麻婆豆腐飯",p:120,c:38,cat:"主食",e:"🌶️",s:30,opts:[{n:"小辣",p:0},{n:"大辣",p:0}],bom:[{i:"I08",q:1}]},
+{id:7,n:"炒青菜",p:50,c:12,cat:"小菜",e:"🥬",s:99,opts:[],bom:[{i:"I04",q:1}]},
+{id:8,n:"涼拌小黃瓜",p:40,c:8,cat:"小菜",e:"🥒",s:99,opts:[],bom:[]},
+{id:9,n:"皮蛋豆腐",p:50,c:15,cat:"小菜",e:"🫘",s:99,opts:[],bom:[]},
+{id:10,n:"滷蛋",p:15,c:4,cat:"小菜",e:"🥚",s:99,opts:[],bom:[{i:"I05",q:.1}]},
+{id:11,n:"滷味拼盤",p:90,c:30,cat:"小菜",e:"🍢",s:25,opts:[],bom:[]},
+{id:12,n:"珍珠奶茶",p:65,c:12,cat:"飲料",e:"🧋",s:99,opts:[{n:"少冰",p:0},{n:"去冰",p:0},{n:"少糖",p:0}],bom:[{i:"I06",q:.05},{i:"I07",q:.03}]},
+{id:13,n:"冬瓜茶",p:35,c:6,cat:"飲料",e:"🥤",s:99,opts:[],bom:[]},
+{id:14,n:"檸檬綠茶",p:50,c:10,cat:"飲料",e:"🍋",s:99,opts:[{n:"少冰",p:0}],bom:[]},
+{id:15,n:"美式咖啡",p:60,c:15,cat:"飲料",e:"☕",s:99,opts:[{n:"熱",p:0},{n:"加濃",p:10}],bom:[]},
+{id:16,n:"豆花",p:45,c:10,cat:"甜點",e:"🍮",s:30,opts:[{n:"加芋圓",p:15}],bom:[]},
+{id:17,n:"芒果冰",p:80,c:22,cat:"甜點",e:"🍧",s:20,opts:[],bom:[]},
+{id:18,n:"紅豆湯",p:40,c:8,cat:"甜點",e:"🍵",s:40,opts:[],bom:[]},
+];
+const COMBOS=[
+{id:"C1",n:"超值A餐",p:199,e:"🎯",desc:"主餐+小菜+飲料各1"},
+{id:"C2",n:"雙人B餐",p:350,e:"👫",desc:"主餐+小菜+飲料各2"},
+{id:"C3",n:"輕食C餐",p:99,e:"🥗",desc:"小菜+飲料+甜點各1"},
+];
+const MBR_INIT=[
+{id:"M001",nm:"王小明",ph:"0912345678",pts:1280,lv:"金卡",vis:42,sp:25600,bd:"05/20",bal:500,pf:{"經典牛肉麵":12,"珍珠奶茶":8}},
+{id:"M002",nm:"李美玲",ph:"0923456789",pts:560,lv:"銀卡",vis:18,sp:11200,bd:"11/03",bal:0,pf:{"雞腿便當":5}},
+{id:"M003",nm:"張大偉",ph:"0934567890",pts:2100,lv:"鑽石卡",vis:85,sp:42000,bd:"02/14",bal:2000,pf:{"紅燒排骨飯":20,"美式咖啡":15}},
+{id:"M004",nm:"陳雅婷",ph:"0945678901",pts:320,lv:"一般",vis:8,sp:6400,bd:`${gM()}/20`,bal:0,pf:{}},
+{id:"M005",nm:"林志豪",ph:"0956789012",pts:890,lv:"金卡",vis:35,sp:17800,bd:"12/25",bal:800,pf:{"經典牛肉麵":8}},
+];
+const CPN_INIT=[
+{id:"CP01",nm:"新會員九折",tp:"percent",v:10,mn:100,exp:"2026-06-30",tot:100,used:23,on:true},
+{id:"CP02",nm:"滿300折50",tp:"fixed",v:50,mn:300,exp:"2026-05-31",tot:50,used:12,on:true},
+{id:"CP03",nm:"壽星八折",tp:"percent",v:20,mn:0,exp:"2026-12-31",tot:999,used:5,on:true},
+];
+const EMPS=[
+{id:"E01",nm:"陳小安",rl:"店長",st:"義早交大店",rt:220,ss:"在班",pin:"1234",pm:["all"]},
+{id:"E02",nm:"林美美",rl:"外場",st:"義早交大店",rt:183,ss:"在班",pin:"2345",pm:["pos","tables","kitchen"]},
+{id:"E03",nm:"王大明",rl:"內場",st:"義早交大店",rt:190,ss:"休息",pin:"3456",pm:["kitchen","inventory"]},
+{id:"E04",nm:"張小華",rl:"外場",st:"義早台積電店",rt:183,ss:"在班",pin:"4567",pm:["pos","tables","kitchen"]},
+{id:"E05",nm:"劉志強",rl:"店長",st:"義早台積電店",rt:220,ss:"下班",pin:"5678",pm:["all"]},
+];
+const INV_INIT=[
+{id:"I01",nm:"牛肉",u:"kg",sk:25,sf:10,cs:380,ls:"04/08",sp:"大成肉品"},
+{id:"I02",nm:"排骨",u:"kg",sk:18,sf:8,cs:220,ls:"04/07",sp:"大成肉品"},
+{id:"I03",nm:"白米",u:"kg",sk:50,sf:20,cs:45,ls:"04/05",sp:"三好米"},
+{id:"I04",nm:"青菜",u:"把",sk:5,sf:15,cs:25,ls:"04/09",sp:"果菜市場"},
+{id:"I05",nm:"雞蛋",u:"盒",sk:8,sf:5,cs:85,ls:"04/08",sp:"大成蛋品"},
+{id:"I06",nm:"珍珠",u:"kg",sk:12,sf:5,cs:120,ls:"04/06",sp:"日出茶太"},
+{id:"I07",nm:"奶茶粉",u:"kg",sk:3,sf:5,cs:280,ls:"04/04",sp:"日出茶太"},
+{id:"I08",nm:"豆腐",u:"盒",sk:20,sf:10,cs:30,ls:"04/09",sp:"中華豆腐"},
+{id:"I09",nm:"麵條",u:"kg",sk:30,sf:15,cs:55,ls:"04/07",sp:"大慶麵條"},
+{id:"I10",nm:"豬絞肉",u:"kg",sk:15,sf:8,cs:180,ls:"04/08",sp:"大成肉品"},
+];
+const TBL=12;
+function seed(){const ts=["內用","外帶","外送"],ps=["現金","信用卡","LINE Pay","街口"],a=[];for(let i=0;i<24;i++){const it=[],cn=1+~~(Math.random()*3);for(let j=0;j<cn;j++){const m=MENU[~~(Math.random()*MENU.length)];it.push({...m,qty:1+~~(Math.random()*2),ck:uid(),opts:[],nt:"",tp:m.p});}const s=it.reduce((x,c)=>x+c.tp*c.qty,0),sv=Math.random()>.7?Math.round(s*.1):0,t=new Date();t.setHours(8+~~(Math.random()*12),~~(Math.random()*60));a.push({id:uid(),num:String(i+1).padStart(3,"0"),items:it,sub:s,disc:0,svc:sv,total:s+sv,tbl:ts[i%3]==="內用"?1+~~(Math.random()*12):null,tp:ts[i%3],status:"已完成",time:t,pay:ps[~~(Math.random()*ps.length)],mbr:Math.random()>.6?MBR_INIT[~~(Math.random()*MBR_INIT.length)]:null,store:"義早交大店",pno:ts[i%3]==="外帶"?100+i:null,cpn:null,ptsU:0});}return a;}
+
+// ═══ ROOT with Firebase Sync ═══
+function App(){
+const[scr,setScr]=useState("login");const[usr,setUsr]=useState(null);
+const[orders,setOrders]=useState(seed);const[mbrs,setMbrs]=useState(MBR_INIT);const[inv,setInv]=useState(INV_INIT);const[cpns,setCpns]=useState(CPN_INIT);
+const[noti,setNoti]=useState(null);const[pno,setPno]=useState(100);const nr=useRef(null);
+const[cloudOk,setCloudOk]=useState(false);const[syncing,setSyncing]=useState(true);
+const notify=useCallback((m,t="ok")=>{clearTimeout(nr.current);setNoti({m,t});nr.current=setTimeout(()=>setNoti(null),2500);},[]);
+const deduct=useCallback(cart=>{setInv(p=>{const n=p.map(x=>({...x}));cart.forEach(ci=>{const mi=MENU.find(x=>x.id===ci.id);mi?.bom?.forEach(b=>{const idx=n.findIndex(x=>x.id===b.i);if(idx>=0)n[idx].sk=Math.max(0,n[idx].sk-b.q*ci.qty);});});DB.saveInventory(n);return n;});},[]);
+
+// Firebase: real-time order listener
+useEffect(()=>{
+  let unsub=()=>{};
+  try{
+    unsub=DB.onOrders(fbOrders=>{
+      if(fbOrders.length>0){setOrders(fbOrders);setCloudOk(true);setSyncing(false);}
+      else{setSyncing(false);}
+    });
+  }catch(e){console.warn("Firebase listener failed, using local data");setSyncing(false);}
+  return()=>unsub();
+},[]);
+
+// Firebase: load members/inv/coupons on mount
+useEffect(()=>{
+  (async()=>{
+    try{
+      const[fbM,fbI,fbC]=await Promise.all([DB.loadMembers(),DB.loadInventory(),DB.loadCoupons()]);
+      if(fbM&&fbM.length>0)setMbrs(fbM);
+      if(fbI&&fbI.length>0)setInv(fbI);
+      if(fbC&&fbC.length>0)setCpns(fbC);
+      setCloudOk(true);
+    }catch(e){console.warn("Firebase load failed, using defaults");}
+  })();
+},[]);
+
+// Save members to cloud on change (debounced)
+const mbrsRef=useRef(mbrs);
+useEffect(()=>{mbrsRef.current=mbrs;const t=setTimeout(()=>DB.saveMembers(mbrs),1000);return()=>clearTimeout(t);},[mbrs]);
+// Save coupons to cloud on change
+useEffect(()=>{const t=setTimeout(()=>DB.saveCoupons(cpns),1000);return()=>clearTimeout(t);},[cpns]);
+
+// Override setOrders to also save to Firestore
+const setOrdersWithSync=useCallback((updater)=>{
+  setOrders(prev=>{
+    const next=typeof updater==="function"?updater(prev):updater;
+    // Find new or updated orders and save them
+    if(Array.isArray(next)){next.forEach(o=>{const old=prev.find(p=>p.id===o.id);if(!old||old.status!==o.status)DB.saveOrder(o);});}
+    return next;
+  });
+},[]);
+
+const props={orders,setOrders:setOrdersWithSync,mbrs,setMbrs,inv,setInv,cpns,setCpns,notify,noti,pno,setPno,deduct,cloudOk,syncing};
+if(scr==="login")return<Login onLogin={(u,m)=>{setUsr(u);setScr(m);}} cloudOk={cloudOk} syncing={syncing}/>;
+if(scr==="front")return<Front usr={usr} {...props} onOut={()=>{setScr("login");setUsr(null);}}/>;
+return<Back usr={usr} {...props} onOut={()=>{setScr("login");setUsr(null);}}/>;
+}
+
+// ═══ LOGIN ═══
+function Login({onLogin,cloudOk,syncing}){const[mode,setMode]=useState(null);const[pin,setPin]=useState("");const[err,setErr]=useState("");
+function go(){if(mode==="front"){const e=EMPS.find(x=>x.pin===pin);if(e)onLogin(e,"front");else{setErr("密碼錯誤");setPin("");}}else{if(pin==="0000")onLogin({nm:"管理員",rl:"admin",pm:["all"]},"back");else{setErr("管理密碼錯誤(0000)");setPin("");}}}
+function pk(k){setErr("");if(k==="x")setPin(p=>p.slice(0,-1));else if(k==="ok")go();else if(pin.length<6)setPin(p=>p+k);}
+return(<div style={{minHeight:"100vh",background:"linear-gradient(160deg,#0c0b0a 0%,#151311 50%,#0d0c0a 100%)",display:"flex",alignItems:"center",justifyContent:"center",fontFamily:ft,color:F.t1}}>
+<style>{`@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;600;700;800;900&family=Playfair+Display:wght@700;900&display=swap');*{box-sizing:border-box;margin:0;padding:0}@keyframes fu{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}@keyframes fi{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}@keyframes pu{0%,100%{opacity:1}50%{opacity:.5}}`}</style>
+<div style={{animation:"fu .5s",textAlign:"center"}}>
+<div style={{marginBottom:40}}><div style={{fontFamily:"'Playfair Display',serif",fontSize:42,fontWeight:900,color:F.ac,letterSpacing:6}}>義早</div><div style={{fontSize:15,color:F.t2,marginTop:4,letterSpacing:4,fontWeight:600}}>EAT MORNING</div><div style={{fontSize:11,color:F.t3,marginTop:4,letterSpacing:3}}>PASTA · BURGER · BRUNCH</div><div style={{fontSize:10,color:F.t3,marginTop:8,opacity:.4}}>{VERSION.full}</div><div style={{marginTop:10,fontSize:11,display:"flex",alignItems:"center",justifyContent:"center",gap:6}}><span style={{width:8,height:8,borderRadius:"50%",background:syncing?"#fb923c":cloudOk?"#4ade80":"#f87171",display:"inline-block",animation:syncing?"pu 1s infinite":"none"}}/><span style={{color:syncing?F.og:cloudOk?F.gn:F.rd}}>{syncing?"雲端同步中...":cloudOk?"☁️ 雲端已連線":"離線模式"}</span></div></div>
+{!mode?<div style={{display:"flex",gap:20}}>{[{k:"front",i:"🛒",t:"前台系統",d:"點餐·收銀·廚房",c:F.ac},{k:"back",i:"📊",t:"後台管理",d:"報表·庫存·會員",c:F.bl}].map(m=><button key={m.k} onClick={()=>setMode(m.k)} style={{width:190,padding:"32px 20px",borderRadius:R.x,border:`2px solid ${m.c}30`,background:F.s2,cursor:"pointer",fontFamily:ft,display:"flex",flexDirection:"column",alignItems:"center",gap:10}}><span style={{fontSize:40}}>{m.i}</span><span style={{fontSize:18,fontWeight:800,color:m.c}}>{m.t}</span><span style={{fontSize:12,color:F.t3}}>{m.d}</span></button>)}</div>
+:<div style={{width:300}}>
+<button onClick={()=>{setMode(null);setPin("");}} style={{background:"none",border:"none",color:F.t3,cursor:"pointer",fontFamily:ft,fontSize:13,marginBottom:20}}>← 返回</button>
+<div style={{fontSize:16,fontWeight:800,color:mode==="front"?F.ac:F.bl,marginBottom:20}}>{mode==="front"?"🛒 前台登入":"📊 後台登入"}</div>
+<div style={{display:"flex",justifyContent:"center",gap:10,marginBottom:20}}>{[0,1,2,3].map(i=><div key={i} style={{width:44,height:52,borderRadius:R.m,border:`2px solid ${pin.length>i?(mode==="front"?F.ac:F.bl):F.bd}`,background:F.s2,display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,fontWeight:900}}>{pin[i]?"●":""}</div>)}</div>
+{err&&<div style={{color:F.rd,fontSize:12,fontWeight:600,marginBottom:10}}>{err}</div>}
+<div style={{fontSize:11,color:F.t3,marginBottom:14}}>{mode==="front"?"員工密碼(1234)":"管理密碼(0000)"}</div>
+<div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:7,maxWidth:240,margin:"0 auto"}}>{[1,2,3,4,5,6,7,8,9,"x",0,"ok"].map(k=><button key={k} onClick={()=>pk(String(k))} style={{padding:"14px 0",borderRadius:R.m,border:`1px solid ${F.bd}`,background:k==="ok"?(mode==="front"?F.ac:F.bl):F.s2,color:k==="ok"?"#000":F.t1,fontWeight:700,fontSize:k==="ok"||k==="x"?13:18,cursor:"pointer",fontFamily:ft}}>{k==="x"?"⌫":k==="ok"?"確認":k}</button>)}</div>
+</div>}
+</div></div>);}
+
+// ═══ FRONT ═══
+function Front({usr,orders,setOrders,mbrs,setMbrs,notify,noti,onOut,inv,cpns,pno,setPno,deduct,cloudOk}){
+const[tab,setTab]=useState("pos");
+return(<div style={{display:"flex",height:"100vh",background:F.bg,color:F.t1,fontFamily:ft,fontSize:14}}>
+<style>{`::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-thumb{background:${F.bd};border-radius:3px}input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none}`}</style>
+{noti&&<div style={{position:"fixed",top:14,left:"50%",transform:"translateX(-50%)",padding:"10px 24px",borderRadius:R.m,background:noti.t==="err"?F.rd:F.gn,color:"#fff",fontWeight:700,fontSize:13,zIndex:9999,animation:"fi .3s"}}>{noti.m}</div>}
+<div style={{width:68,background:F.s1,borderRight:`1px solid ${F.bd}`,display:"flex",flexDirection:"column",alignItems:"center",paddingTop:14}}>
+<div style={{fontSize:18,fontWeight:900,color:F.ac,marginBottom:20,letterSpacing:2}}>義早</div>
+{[{k:"pos",i:"🛒",l:"點餐"},{k:"tables",i:"🪑",l:"桌位"},{k:"kitchen",i:"👨‍🍳",l:"廚房"},{k:"pickup",i:"📢",l:"叫號"}].map(t=><button key={t.k} onClick={()=>setTab(t.k)} style={{width:52,height:52,borderRadius:R.l,border:"none",background:tab===t.k?F.ac+"20":"transparent",cursor:"pointer",marginBottom:5,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:1,fontFamily:ft,color:tab===t.k?F.ac:F.t3}}><span style={{fontSize:18}}>{t.i}</span><span style={{fontSize:8,fontWeight:700}}>{t.l}</span></button>)}
+<div style={{flex:1}}/><div style={{width:8,height:8,borderRadius:"50%",background:cloudOk?"#4ade80":"#f87171",marginBottom:4}}/><div style={{fontSize:7,color:F.t3,opacity:.5}}>{VERSION.label}</div><div style={{fontSize:9,color:F.t3,marginBottom:3}}>{usr.nm}</div>
+<button onClick={onOut} style={{width:40,height:40,borderRadius:R.m,border:"none",background:F.s2,color:F.rd,cursor:"pointer",fontFamily:ft,fontSize:16,marginBottom:14}}>⏻</button>
+</div>
+<div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+{tab==="pos"&&<POS orders={orders} setOrders={setOrders} mbrs={mbrs} setMbrs={setMbrs} notify={notify} cpns={cpns} pno={pno} setPno={setPno} deduct={deduct} inv={inv}/>}
+{tab==="tables"&&<Tables orders={orders} notify={notify}/>}
+{tab==="kitchen"&&<KDS orders={orders} setOrders={setOrders} notify={notify}/>}
+{tab==="pickup"&&<Pickup orders={orders}/>}
+</div></div>);}
+
+// ═══ FRONT POS ═══
+function POS({orders,setOrders,mbrs,setMbrs,notify,cpns,pno,setPno,deduct,inv}){
+const[cart,setCart]=useState([]);const[cat,setCat]=useState("全部");const[sch,setSch]=useState("");const[oTp,setOTp]=useState("內用");const[tbl,setTbl]=useState(null);
+const[showPay,setShowPay]=useState(false);const[pay,setPay]=useState("現金");const[cash,setCash]=useState("");
+const[dT,setDT]=useState("none");const[dV,setDV]=useState(0);
+const[showOpt,setShowOpt]=useState(null);const[selOpt,setSelOpt]=useState([]);const[nt,setNt]=useState("");
+const[mQ,setMQ]=useState("");const[selM,setSelM]=useState(null);
+const[svcOn,setSvcOn]=useState(false);const[selCpn,setSelCpn]=useState(null);const[ptsU,setPtsU]=useState(0);const[useBal,setUseBal]=useState(false);
+const[splitOn,setSplitOn]=useState(false);const[splitN,setSplitN]=useState(2);const[showUp,setShowUp]=useState(false);
+
+const fil=cat==="套餐"?[]:MENU.filter(m=>(cat==="全部"||m.cat===cat)&&(!sch||m.n.includes(sch)));
+const sub=cart.reduce((s,c)=>s+c.tp*c.qty,0);
+const svcAmt=svcOn?Math.round(sub*.1):0;
+const cpnD=selCpn?(selCpn.tp==="percent"?Math.round(sub*selCpn.v/100):selCpn.v):0;
+const disc=dT==="percent"?Math.round(sub*dV/100):dT==="fixed"?dV:0;
+const total=Math.max(0,sub+svcAmt-disc-cpnD-ptsU);
+const ccnt=cart.reduce((s,c)=>s+c.qty,0);
+const occT=new Set(orders.filter(o=>o.status!=="已完成"&&o.tbl).map(o=>o.tbl));
+const ups=useMemo(()=>{const ic=new Set(cart.map(c=>c.id)),cs=new Set(cart.map(c=>c.cat));return MENU.filter(m=>!ic.has(m.id)&&!cs.has(m.cat)).slice(0,4);},[cart]);
+
+function addI(item){if(item.opts?.length){setShowOpt(item);setSelOpt([]);setNt("");}else dAdd(item,[],"")}
+function dAdd(item,o,n){const ok=o.map(x=>x.n).sort().join(","),ck=`${item.id}-${ok}-${n}`,op=o.reduce((s,x)=>s+x.p,0);setCart(p=>{const i=p.findIndex(c=>c.ck===ck);if(i>=0){const nx=[...p];nx[i]={...nx[i],qty:nx[i].qty+1};return nx;}return[...p,{...item,ck,qty:1,opts:o,nt:n,tp:item.p+op}];});}
+function uQ(ck,d){setCart(p=>p.map(c=>c.ck===ck?{...c,qty:c.qty+d}:c).filter(c=>c.qty>0))}
+function addCombo(c){setCart(p=>[...p,{id:c.id,n:c.n,e:c.e,ck:`cmb-${uid()}`,qty:1,opts:[],nt:c.desc,tp:c.p,cat:"套餐",bom:[]}])}
+
+function submit(){
+if(!cart.length)return;if(oTp==="內用"&&!tbl){notify("請選桌號","err");return;}
+const np=oTp==="外帶"?pno+1:null;if(np)setPno(np);
+const o={id:uid(),num:String(orders.length+1).padStart(3,"0"),items:cart.map(c=>({...c,cartKey:c.ck,station:STN[c.cat]||"內場"})),sub,disc:disc+cpnD,svc:svcAmt,total,tbl:oTp==="內用"?tbl:null,tp:oTp,status:"製作中",time:new Date(),pay:useBal?"儲值扣款":pay,mbr:selM,store:"義早交大店",pno:np,cpn:selCpn?.nm||null,ptsU};
+if(selM){const pts=Math.floor(total/10);setMbrs(p=>p.map(m=>{if(m.id!==selM.id)return m;const u={...m,pts:m.pts+pts-ptsU,vis:m.vis+1,sp:m.sp+total,pf:{...m.pf}};if(useBal)u.bal=Math.max(0,m.bal-total);cart.forEach(c=>{u.pf[c.n]=(u.pf[c.n]||0)+c.qty;});return u;}));notify(`${selM.nm} +${Math.floor(total/10)}點`);}
+deduct(cart);setOrders(p=>[o,...p]);
+setCart([]);setTbl(null);setShowPay(false);setCash("");setDT("none");setDV(0);setSelM(null);setMQ("");setSvcOn(false);setSelCpn(null);setPtsU(0);setUseBal(false);setSplitOn(false);
+notify(`✅ #${o.num}${np?` 取餐:${np}`:""}`);
+}
+const mMat=mQ?mbrs.filter(m=>m.nm.includes(mQ)||m.ph.includes(mQ)):[];
+const isBd=selM&&selM.bd?.slice(0,2)===gM();
+
+return(<div style={{display:"flex",flex:1,overflow:"hidden"}}>
+{/* Opt modal */}
+{showOpt&&<Ml oc={()=>setShowOpt(null)}><div style={{fontSize:16,fontWeight:800,marginBottom:14}}>{showOpt.e} {showOpt.n}</div><div style={{display:"flex",flexWrap:"wrap",gap:7,marginBottom:14}}>{showOpt.opts.map(o=><Ch key={o.n} on={!!selOpt.find(x=>x.n===o.n)} oc={()=>setSelOpt(p=>p.find(x=>x.n===o.n)?p.filter(x=>x.n!==o.n):[...p,o])}>{o.n}{o.p>0&&` +$${o.p}`}</Ch>)}</div><input value={nt} onChange={e=>setNt(e.target.value)} style={ip()} placeholder="備註"/><div style={{display:"flex",gap:8,marginTop:14}}><Bt bg="transparent" c={F.t3} oc={()=>setShowOpt(null)} sx={{border:`1px solid ${F.bd}`}}>取消</Bt><Bt bg={F.ac} sx={{flex:1}} oc={()=>{dAdd(showOpt,selOpt,nt);setShowOpt(null);}}>加入</Bt></div></Ml>}
+
+{/* Upsell */}
+{showUp&&<Ml oc={()=>{setShowUp(false);setShowPay(true);}}><div style={{fontSize:16,fontWeight:800,marginBottom:14}}>🎯 推薦加購</div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:14}}>{ups.map(i=><div key={i.id} onClick={()=>dAdd(i,[],"")} style={{background:F.s2,borderRadius:R.l,padding:10,cursor:"pointer",border:`1px solid ${F.bd}`,textAlign:"center"}}><span style={{fontSize:22}}>{i.e}</span><div style={{fontWeight:700,fontSize:12,marginTop:3}}>{i.n}</div><div style={{color:F.ac,fontWeight:800}}>{f$(i.p)}</div></div>)}</div><Bt bg={F.ac} sx={{width:"100%"}} oc={()=>{setShowUp(false);setShowPay(true);}}>直接結帳</Bt></Ml>}
+
+{/* Pay modal */}
+{showPay&&<Ml oc={()=>setShowPay(false)} w><div style={{fontSize:18,fontWeight:900,marginBottom:18,textAlign:"center"}}>💳 結帳</div>
+<Sc t="會員">{selM?<div style={{display:"flex",alignItems:"center",gap:7,padding:8,background:F.s2,borderRadius:R.m,flexWrap:"wrap"}}><Bg c={F.ac}>{selM.lv}</Bg><b>{selM.nm}</b><span style={{fontSize:11,color:F.t3}}>{selM.ph}</span><span style={{fontSize:11,color:F.ac}}>點數:{selM.pts}</span>{selM.bal>0&&<span style={{fontSize:11,color:F.gn}}>儲值:{f$(selM.bal)}</span>}{isBd&&<Bg c={F.pk}>🎂壽星</Bg>}<button style={{marginLeft:"auto",background:"none",border:"none",color:F.rd,cursor:"pointer",fontSize:14}} onClick={()=>{setSelM(null);setPtsU(0);setUseBal(false);}}>✕</button></div>:<div><input value={mQ} onChange={e=>setMQ(e.target.value)} style={ip()} placeholder="搜尋會員"/>{mMat.length>0&&<div style={{background:F.s3,borderRadius:R.m,marginTop:4,border:`1px solid ${F.bd}`}}>{mMat.map(m=><div key={m.id} style={{padding:"7px 10px",cursor:"pointer",borderBottom:`1px solid ${F.bd}`,fontSize:12}} onClick={()=>{setSelM(m);setMQ("");}}><b>{m.nm}</b> <span style={{color:F.t3}}>{m.ph}</span></div>)}</div>}</div>}</Sc>
+{selM&&<Sc t="點數/儲值"><div style={{display:"flex",gap:7,alignItems:"center",marginBottom:6}}><span style={{fontSize:11,color:F.t3}}>可用:{selM.pts}點</span><input type="number" value={ptsU||""} onChange={e=>setPtsU(Math.min(+e.target.value,selM.pts,sub))} style={{...ip("80px"),padding:"5px 8px"}} placeholder="折抵"/><span style={{fontSize:11,color:F.t3}}>={f$(ptsU)}</span></div>{selM.bal>0&&<label style={{display:"flex",alignItems:"center",gap:6,cursor:"pointer",fontSize:12,color:F.gn}}><input type="checkbox" checked={useBal} onChange={e=>setUseBal(e.target.checked)}/>儲值扣款({f$(selM.bal)})</label>}</Sc>}
+<Sc t="優惠券"><div style={{display:"flex",gap:5,flexWrap:"wrap"}}><Ch on={!selCpn} oc={()=>setSelCpn(null)}>不使用</Ch>{cpns.filter(c=>c.on&&c.used<c.tot).map(c=><Ch key={c.id} on={selCpn?.id===c.id} oc={()=>setSelCpn(selCpn?.id===c.id?null:c)}>{c.nm}</Ch>)}</div></Sc>
+<Sc t="服務費"><label style={{display:"flex",alignItems:"center",gap:7,cursor:"pointer",fontSize:12}}><input type="checkbox" checked={svcOn} onChange={e=>setSvcOn(e.target.checked)}/>10%服務費{svcOn&&<span style={{color:F.ac,fontWeight:700}}>+{f$(svcAmt)}</span>}</label></Sc>
+<Sc t="折扣"><div style={{display:"flex",gap:7,marginBottom:7}}>{[["none","無"],["percent","%"],["fixed","$"]].map(([k,l])=><Ch key={k} on={dT===k} oc={()=>{setDT(k);setDV(0);}}>{l}</Ch>)}</div>{dT!=="none"&&<input type="number" value={dV||""} onChange={e=>setDV(+e.target.value)} style={ip()} placeholder={dT==="percent"?"%":"$"}/>}</Sc>
+{!useBal&&<Sc t="付款"><div style={{display:"flex",gap:5,flexWrap:"wrap"}}>{["現金","信用卡","LINE Pay","街口","悠遊付"].map(m=><Ch key={m} on={pay===m} oc={()=>setPay(m)}>{m}</Ch>)}</div></Sc>}
+{pay==="現金"&&!useBal&&<Sc t="收款"><input type="number" value={cash} onChange={e=>setCash(e.target.value)} style={{...ip(),fontSize:18,fontWeight:800}} placeholder="0"/><div style={{display:"flex",gap:5,marginTop:7}}>{[100,500,1000].map(v=><Bt key={v} bg={F.s3} c={F.t1} sm oc={()=>setCash(String(v))}>${v}</Bt>)}<Bt bg={F.ac} sm oc={()=>setCash(String(total))}>剛好</Bt></div>{cash&&<div style={{marginTop:7,fontSize:16,fontWeight:800,color:+cash>=total?F.gn:F.rd,textAlign:"right"}}>{+cash>=total?`找零:${f$(+cash-total)}`:`不足${f$(total-+cash)}`}</div>}</Sc>}
+<Sc t="分帳"><label style={{display:"flex",alignItems:"center",gap:7,cursor:"pointer",fontSize:12}}><input type="checkbox" checked={splitOn} onChange={e=>setSplitOn(e.target.checked)}/>啟用</label>{splitOn&&<div style={{display:"flex",alignItems:"center",gap:8,marginTop:7}}><span style={{fontSize:12,color:F.t3}}>分</span><input type="number" value={splitN} onChange={e=>setSplitN(Math.max(2,+e.target.value))} style={{...ip("45px"),padding:"5px 7px"}} min={2}/><span style={{fontSize:12,color:F.t3}}>人,每人</span><span style={{fontSize:16,fontWeight:800,color:F.ac}}>{f$(Math.ceil(total/splitN))}</span></div>}</Sc>
+{/* Summary */}
+<div style={{background:F.s2,borderRadius:R.m,padding:12,marginBottom:16}}>
+{cart.map(c=><div key={c.ck} style={{display:"flex",justifyContent:"space-between",padding:"2px 0",fontSize:12}}><span>{c.n} x{c.qty}</span><span style={{fontWeight:700}}>{f$(c.tp*c.qty)}</span></div>)}
+<div style={{borderTop:`1px solid ${F.bd}`,marginTop:6,paddingTop:6}}>
+{sub>0&&<RW l="小計" v={f$(sub)} c={F.t2}/>}
+{svcAmt>0&&<RW l="服務費" v={`+${f$(svcAmt)}`} c={F.t2}/>}
+{disc>0&&<RW l="折扣" v={`-${f$(disc)}`} c={F.rd}/>}
+{cpnD>0&&<RW l="優惠券" v={`-${f$(cpnD)}`} c={F.og}/>}
+{ptsU>0&&<RW l="點數" v={`-${f$(ptsU)}`} c={F.pu}/>}
+<div style={{display:"flex",justifyContent:"space-between",fontSize:20,fontWeight:900,marginTop:4}}><span>合計</span><span style={{color:F.ac}}>{f$(total)}</span></div>
+</div></div>
+<div style={{display:"flex",gap:8}}><Bt bg="transparent" c={F.t3} oc={()=>setShowPay(false)} sx={{flex:1,border:`1px solid ${F.bd}`}}>取消</Bt><Bt bg={F.ac} sx={{flex:2,fontSize:15}} oc={()=>{if(pay==="現金"&&cash&&!useBal&&+cash<total)return;submit();}}>確認結帳</Bt></div>
+</Ml>}
+
+{/* Menu */}
+<div style={{flex:1,display:"flex",flexDirection:"column",overflow:"hidden"}}>
+<div style={{padding:"8px 14px 0"}}><input value={sch} onChange={e=>setSch(e.target.value)} style={ip()} placeholder="🔍 搜尋..."/></div>
+<div style={{display:"flex",gap:5,padding:"7px 14px",overflowX:"auto",flexShrink:0}}>{CATS.map(c=><Ch key={c} on={cat===c} oc={()=>setCat(c)}>{c}</Ch>)}</div>
+{cat==="套餐"?<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(160px,1fr))",gap:8,padding:"0 14px 14px",overflowY:"auto",flex:1}}>{COMBOS.map(c=><div key={c.id} onClick={()=>addCombo(c)} style={{background:F.s2,borderRadius:R.l,padding:14,cursor:"pointer",border:`1px solid ${F.bd}`,display:"flex",flexDirection:"column",gap:5}}><span style={{fontSize:28}}>{c.e}</span><span style={{fontWeight:800,fontSize:14}}>{c.n}</span><div style={{fontSize:10,color:F.t3}}>{c.desc}</div><span style={{color:F.ac,fontWeight:900,fontSize:17}}>{f$(c.p)}</span></div>)}</div>
+:<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(108px,1fr))",gap:6,padding:"0 14px 14px",overflowY:"auto",flex:1}}>
+{fil.map(item=>{const ic=cart.filter(c=>c.id===item.id).reduce((s,c)=>s+c.qty,0);return<div key={item.id} onClick={()=>addI(item)} style={{background:F.s2,borderRadius:R.l,padding:9,cursor:"pointer",border:`1px solid ${F.bd}`,display:"flex",flexDirection:"column",alignItems:"center",gap:2,position:"relative",borderTop:`3px solid ${CC[item.cat]||F.ac}`}}><span style={{fontSize:24}}>{item.e}</span><span style={{fontWeight:700,fontSize:11,textAlign:"center",lineHeight:1.2}}>{item.n}</span><span style={{color:F.ac,fontWeight:800,fontSize:13}}>{f$(item.p)}</span>{item.opts.length>0&&<span style={{fontSize:7,color:F.t3}}>可客製</span>}{ic>0&&<span style={{position:"absolute",top:-5,left:-5,background:F.ac,color:"#000",borderRadius:"50%",width:18,height:18,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:900,fontSize:10}}>{ic}</span>}</div>})}
+</div>}
+</div>
+
+{/* Cart */}
+<div style={{width:280,borderLeft:`1px solid ${F.bd}`,background:F.s1,display:"flex",flexDirection:"column",flexShrink:0}}>
+<div style={{padding:"9px 10px",borderBottom:`1px solid ${F.bd}`,display:"flex",justifyContent:"space-between"}}><span style={{fontWeight:800,fontSize:14}}>🛒 {ccnt}項</span>{oTp==="外帶"&&<span style={{fontSize:10,color:F.og}}>取餐:{pno+1}</span>}</div>
+<div style={{display:"flex",gap:4,padding:"7px 8px",borderBottom:`1px solid ${F.bd}`}}>{["內用","外帶","外送"].map(t=><Ch key={t} on={oTp===t} oc={()=>{setOTp(t);if(t!=="內用")setTbl(null);}} style={{flex:1,textAlign:"center",padding:"5px 0"}}>{t}</Ch>)}</div>
+{oTp==="內用"&&<div style={{padding:"5px 8px",borderBottom:`1px solid ${F.bd}`}}><div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:3}}>{Array.from({length:TBL},(_,i)=>i+1).map(t=>{const oc=occT.has(t);return<button key={t} style={{padding:"5px 0",borderRadius:R.s,fontFamily:ft,border:`2px solid ${tbl===t?F.ac:oc?F.rd+"40":F.bd}`,background:tbl===t?F.ac+"18":F.s2,color:oc&&tbl!==t?F.rd:tbl===t?F.ac:F.t3,cursor:oc&&tbl!==t?"not-allowed":"pointer",fontWeight:700,fontSize:10}} onClick={()=>{if(!oc||tbl===t)setTbl(tbl===t?null:t)}}>{t}</button>})}</div></div>}
+<div style={{flex:1,overflowY:"auto",padding:"3px 7px"}}>{cart.length===0&&<div style={{textAlign:"center",color:F.t3,padding:28,fontSize:12}}>點擊菜單加入</div>}{cart.map(c=><div key={c.ck} style={{display:"flex",alignItems:"center",gap:4,padding:"5px 3px",borderBottom:`1px solid ${F.bd}`}}><span style={{fontSize:14}}>{c.e}</span><div style={{flex:1,minWidth:0}}><div style={{fontWeight:600,fontSize:10,lineHeight:1.2}}>{c.n}</div>{c.opts?.length>0&&<div style={{fontSize:8,color:F.t3}}>{c.opts.map(o=>o.n).join(",")}</div>}{c.nt&&<div style={{fontSize:8,color:F.og}}>📝{c.nt}</div>}<div style={{color:F.ac,fontWeight:700,fontSize:11}}>{f$(c.tp*c.qty)}</div></div><QB oc={()=>uQ(c.ck,-1)}>−</QB><span style={{fontWeight:800,fontSize:11,minWidth:12,textAlign:"center"}}>{c.qty}</span><QB oc={()=>uQ(c.ck,1)}>+</QB></div>)}</div>
+<div style={{padding:9,borderTop:`1px solid ${F.bd}`}}>
+<div style={{display:"flex",justifyContent:"space-between",marginBottom:8}}><span style={{fontSize:15,fontWeight:800}}>合計</span><span style={{fontSize:19,fontWeight:900,color:F.ac}}>{f$(total)}</span></div>
+<div style={{display:"flex",gap:5}}><Bt bg={F.s3} c={F.t3} oc={()=>{setCart([]);setTbl(null);}} sx={{flex:1}}>清空</Bt><Bt bg={cart.length?F.ac:F.t3} oc={()=>{if(!cart.length)return;ups.length?setShowUp(true):setShowPay(true);}} sx={{flex:2,fontSize:14}}>結帳</Bt></div>
+</div></div></div>);}
+
+// ═══ PICKUP ═══
+function Pickup({orders}){const prep=orders.filter(o=>o.pno&&o.status==="製作中").map(o=>o.pno);const rdy=orders.filter(o=>o.pno&&o.status==="待取餐").map(o=>o.pno);
+return<div style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:40}}><div style={{fontSize:26,fontWeight:900,marginBottom:36,color:F.ac}}>📢 取餐叫號</div><div style={{display:"flex",gap:36,width:"100%",maxWidth:650}}>{[{l:"🔥 製作中",d:prep,c:F.og},{l:"✅ 請取餐",d:rdy,c:F.gn}].map(s=><div key={s.l} style={{flex:1,textAlign:"center"}}><div style={{fontSize:15,fontWeight:700,color:s.c,marginBottom:14}}>{s.l}</div><div style={{display:"flex",flexWrap:"wrap",gap:10,justifyContent:"center"}}>{s.d.length===0&&<div style={{color:F.t3}}>無</div>}{s.d.map(n=><div key={n} style={{width:72,height:72,borderRadius:R.l,background:s.c+"20",border:`2px solid ${s.c}`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:28,fontWeight:900,color:s.c,animation:s.c===F.gn?"pu 1.5s infinite":"none"}}>{n}</div>)}</div></div>)}</div></div>;}
+
+// ═══ TABLES ═══
+function Tables({orders,notify}){const to={};orders.filter(o=>o.tbl&&o.status!=="已完成").forEach(o=>{to[o.tbl]=o;});const sc={"空桌":F.gn,"點餐中":F.ac,"用餐中":F.bl,"待清潔":F.rd};const sts=Object.keys(sc);const[st,setSt]=useState(()=>{const s={};for(let i=1;i<=TBL;i++)s[i]=to[i]?"用餐中":"空桌";return s;});
+return<div style={{padding:18,overflowY:"auto",flex:1}}><h2 style={{fontSize:18,fontWeight:900,marginBottom:14}}>🪑 桌位管理</h2><div style={{display:"flex",gap:10,marginBottom:18}}>{sts.map(s=><div key={s} style={{background:sc[s]+"12",border:`1px solid ${sc[s]}25`,borderRadius:R.m,padding:"8px 18px",textAlign:"center"}}><div style={{fontSize:22,fontWeight:900,color:sc[s]}}>{Object.values(st).filter(v=>v===s).length}</div><div style={{fontSize:10,color:F.t3}}>{s}</div></div>)}</div><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(185px,1fr))",gap:12}}>{Array.from({length:TBL},(_,i)=>i+1).map(t=>{const o=to[t],cur=o?"用餐中":st[t],clr=sc[cur];return<div key={t} style={{background:F.s2,borderRadius:R.l,border:`2px solid ${clr}35`,padding:12}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:7}}><span style={{fontSize:16,fontWeight:900}}>桌{t}</span><Bg c={clr}>{cur}</Bg></div>{o&&<div style={{fontSize:10,color:F.t3,marginBottom:7}}>#{o.num}·{fT(o.time)}·{f$(o.total)}</div>}<div style={{display:"flex",gap:3,flexWrap:"wrap"}}>{sts.filter(s=>s!==cur).map(s=><button key={s} style={{padding:"4px 7px",borderRadius:R.s,border:"none",background:sc[s]+"20",color:sc[s],cursor:"pointer",fontFamily:ft,fontSize:9,fontWeight:700}} onClick={()=>{setSt(p=>({...p,[t]:s}));notify(`桌${t}→${s}`);}}>{s}</button>)}</div></div>})}</div></div>;}
+
+// ═══ KDS with station filter ═══
+function KDS({orders,setOrders,notify}){const[sf,setSf]=useState("全部");const active=orders.filter(o=>o.status!=="已完成");const sc={"製作中":F.ac,"待取餐":F.bl};
+return<div style={{padding:18,overflowY:"auto",flex:1}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}><h2 style={{fontSize:18,fontWeight:900}}>👨‍🍳 廚房 KDS</h2><div style={{display:"flex",gap:5}}>{["全部","內場","飲料站","甜點站"].map(s=><Ch key={s} on={sf===s} oc={()=>setSf(s)}>{s}</Ch>)}</div></div>{active.length===0&&<div style={{textAlign:"center",color:F.t3,padding:50}}>✨ 無訂單</div>}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(240px,1fr))",gap:12}}>{active.map(o=>{const el=Math.floor((Date.now()-o.time.getTime())/60000);const fi=sf==="全部"?o.items:o.items.filter(i=>(i.station||STN[i.cat]||"內場")===sf);if(!fi.length)return null;return<div key={o.id} style={{background:F.s2,borderRadius:R.l,border:`2px solid ${sc[o.status]||F.gn}`,padding:14,animation:el>15?"pu 1.5s infinite":"none"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:7}}><span style={{fontSize:20,fontWeight:900}}>#{o.num}</span><Bg c={sc[o.status]||F.gn}>{o.status}</Bg></div><div style={{display:"flex",gap:7,fontSize:10,color:F.t3,marginBottom:7}}><span>{o.tp}</span>{o.tbl&&<span>桌{o.tbl}</span>}{o.pno&&<span style={{color:F.og}}>取餐:{o.pno}</span>}<span>{fT(o.time)}</span><span style={{color:el>15?F.rd:F.gn,fontWeight:700}}>⏱{el}分</span></div><div style={{borderTop:`1px solid ${F.bd}`,paddingTop:7,marginBottom:8}}>{fi.map((it,i)=><div key={i} style={{padding:"2px 0",fontSize:13,display:"flex",justifyContent:"space-between"}}><span>{it.e} {it.n}<span style={{fontSize:9,color:F.cy,marginLeft:3}}>[{it.station||STN[it.cat]||"內場"}]</span></span><span style={{fontWeight:800,fontSize:15}}>x{it.qty}</span></div>)}</div><div style={{display:"flex",gap:7}}>{o.status==="製作中"&&<Bt bg={F.bl} c="#fff" sx={{flex:1}} oc={()=>{setOrders(p=>p.map(x=>x.id===o.id?{...x,status:"待取餐"}:x));notify("→待取餐")}}>✅完成</Bt>}{o.status==="待取餐"&&<Bt bg={F.gn} c="#fff" sx={{flex:1}} oc={()=>{setOrders(p=>p.map(x=>x.id===o.id?{...x,status:"已完成"}:x));notify("→已完成")}}>🎉取餐</Bt>}</div></div>})}</div></div>;}
+
+// ═══ BACK-END ═══
+function Back({usr,orders,setOrders,mbrs,setMbrs,inv,setInv,cpns,setCpns,notify,noti,onOut}){
+const[tab,setTab]=useState("dash");
+const tabs=[{k:"dash",i:"📊",l:"營運總覽"},{k:"orders",i:"📋",l:"訂單紀錄"},{k:"reports",i:"📈",l:"進階報表"},{k:"mbrs",i:"👥",l:"會員管理"},{k:"cpns",i:"🎟️",l:"優惠券"},{k:"inv",i:"📦",l:"庫存管理"},{k:"staff",i:"🧑‍💼",l:"員工"},{k:"set",i:"⚙️",l:"設定"},{k:"log",i:"📝",l:"版本"}];
+return(<div style={{display:"flex",height:"100vh",background:B.bg,color:B.t1,fontFamily:ft,fontSize:14}}>
+<style>{`::-webkit-scrollbar{width:5px}::-webkit-scrollbar-thumb{background:${B.bd};border-radius:3px}`}</style>
+{noti&&<div style={{position:"fixed",top:14,left:"50%",transform:"translateX(-50%)",padding:"10px 24px",borderRadius:R.m,background:noti.t==="err"?B.rd:B.gn,color:"#fff",fontWeight:700,zIndex:9999,animation:"fi .3s"}}>{noti.m}</div>}
+<div style={{width:190,background:B.s1,borderRight:`1px solid ${B.bd}`,display:"flex",flexDirection:"column"}}>
+<div style={{padding:"16px 14px",borderBottom:`1px solid ${B.bd}`}}><div style={{fontFamily:"'Playfair Display',serif",fontSize:20,fontWeight:900,color:B.ac,letterSpacing:2}}>義早</div><div style={{fontSize:9,color:B.t3,letterSpacing:3}}>BACK OFFICE</div></div>
+<nav style={{flex:1,padding:"5px 7px",overflowY:"auto"}}>{tabs.map(t=><button key={t.k} onClick={()=>setTab(t.k)} style={{display:"flex",alignItems:"center",gap:7,width:"100%",padding:"9px 10px",borderRadius:R.m,border:"none",background:tab===t.k?B.ac+"15":"transparent",color:tab===t.k?B.ac:B.t3,fontWeight:tab===t.k?700:500,fontSize:13,cursor:"pointer",fontFamily:ft,marginBottom:1,textAlign:"left",borderLeft:tab===t.k?`3px solid ${B.ac}`:"3px solid transparent"}}><span style={{fontSize:13}}>{t.i}</span>{t.l}</button>)}</nav>
+<div style={{padding:10,borderTop:`1px solid ${B.bd}`,fontSize:10,color:B.t3}}><div style={{fontSize:8,opacity:.5,marginBottom:3}}>{VERSION.full}</div><div>👤 {usr.nm}</div><button onClick={onOut} style={{marginTop:5,background:"none",border:`1px solid ${B.bd}`,color:B.rd,cursor:"pointer",fontFamily:ft,padding:"4px 10px",borderRadius:R.s,fontSize:10,width:"100%"}}>登出</button></div>
+</div>
+<div style={{flex:1,overflowY:"auto"}}>
+{tab==="dash"&&<BDash orders={orders} inv={inv}/>}
+{tab==="orders"&&<BOrders orders={orders}/>}
+{tab==="reports"&&<BReports orders={orders}/>}
+{tab==="mbrs"&&<BMbrs mbrs={mbrs} setMbrs={setMbrs} notify={notify}/>}
+{tab==="cpns"&&<BCpns cpns={cpns} setCpns={setCpns} notify={notify}/>}
+{tab==="inv"&&<BInv inv={inv} setInv={setInv} notify={notify}/>}
+{tab==="staff"&&<BStaff/>}
+{tab==="set"&&<BSet/>}
+{tab==="log"&&<BLog/>}
+</div></div>);}
+
+// ── Dashboard ──
+function BDash({orders,inv}){const dn=orders.filter(o=>o.status==="已完成");const rv=dn.reduce((s,o)=>s+o.total,0);const avg=dn.length?Math.round(rv/dn.length):0;const low=inv.filter(i=>i.sk<=i.sf);const tc=dn.reduce((s,o)=>s+o.items.reduce((ss,it)=>{const m=MENU.find(x=>x.id===it.id);return ss+(m?m.c*it.qty:0);},0),0);const cr=rv?Math.round(tc/rv*100):0;
+return<div style={{padding:22}}><h1 style={{fontSize:22,fontWeight:900,marginBottom:18}}>營運總覽</h1><div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:10,marginBottom:18}}>{[{l:"今日營收",v:f$(rv),c:B.ac},{l:"訂單數",v:dn.length,c:B.bl},{l:"客單價",v:f$(avg),c:B.gn},{l:"成本率",v:`${cr}%`,c:cr>40?B.rd:B.og},{l:"庫存警示",v:low.length,c:low.length?B.rd:B.gn}].map((s,i)=><div key={i} style={{background:B.s2,borderRadius:R.l,padding:14,border:`1px solid ${B.bd}`}}><div style={{fontSize:10,color:B.t3}}>{s.l}</div><div style={{fontSize:22,fontWeight:900,color:s.c,marginTop:3}}>{s.v}</div></div>)}</div>{low.length>0&&<div style={{background:B.rd+"12",border:`1px solid ${B.rd}25`,borderRadius:R.m,padding:12}}><span style={{color:B.rd,fontWeight:700}}>⚠️ 低庫存：{low.map(i=>`${i.nm}(${i.sk})`).join("、")}</span></div>}</div>;}
+
+// ── Orders with date filter + CSV export ──
+function BOrders({orders}){const[fl,setFl]=useState("全部");const[df,setDf]=useState("");const[dt,setDt]=useState("");
+let f=fl==="全部"?orders:orders.filter(o=>o.status===fl);
+if(df)f=f.filter(o=>o.time>=new Date(df));if(dt)f=f.filter(o=>o.time<=new Date(dt+"T23:59:59"));
+function csv(){const r=[["單號","時間","類型","桌號","品項","金額","服務費","折扣","付款","會員","狀態"]];f.forEach(o=>r.push([`#${o.num}`,fT(o.time),o.tp,o.tbl||"",o.items.map(i=>i.n).join("/"),o.total,o.svc||0,o.disc||0,o.pay,o.mbr?.nm||"",o.status]));const c=r.map(x=>x.join(",")).join("\n");const b=new Blob(["\uFEFF"+c],{type:"text/csv;charset=utf-8"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=`orders_${new Date().toISOString().slice(0,10)}.csv`;a.click();}
+return<div style={{padding:22}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}><h2 style={{fontSize:20,fontWeight:900}}>📋 訂單紀錄</h2><Bt bg={B.gn+"20"} c={B.gn} sm oc={csv}>📥 匯出CSV</Bt></div>
+<div style={{display:"flex",gap:7,marginBottom:14,flexWrap:"wrap",alignItems:"center"}}>{["全部","製作中","待取餐","已完成"].map(s=><BC key={s} on={fl===s} oc={()=>setFl(s)}>{s}</BC>)}<span style={{color:B.t3,fontSize:11,marginLeft:8}}>日期:</span><input type="date" value={df} onChange={e=>setDf(e.target.value)} style={bp("125px")}/><span style={{color:B.t3}}>~</span><input type="date" value={dt} onChange={e=>setDt(e.target.value)} style={bp("125px")}/>{(df||dt)&&<button onClick={()=>{setDf("");setDt("");}} style={{background:"none",border:"none",color:B.rd,cursor:"pointer",fontFamily:ft,fontSize:11}}>清除日期</button>}</div>
+<div style={{background:B.s2,borderRadius:R.l,border:`1px solid ${B.bd}`,overflow:"hidden"}}><div style={{display:"grid",gridTemplateColumns:"60px 60px 60px 1fr 70px 70px 65px",padding:"8px 12px",background:B.s3,fontSize:10,fontWeight:700,color:B.t3}}><span>單號</span><span>時間</span><span>類型</span><span>品項</span><span>金額</span><span>付款</span><span>狀態</span></div>{f.slice(0,30).map(o=><div key={o.id} style={{display:"grid",gridTemplateColumns:"60px 60px 60px 1fr 70px 70px 65px",padding:"8px 12px",borderBottom:`1px solid ${B.bd}`,fontSize:11,alignItems:"center"}}><span style={{fontWeight:700}}>#{o.num}</span><span style={{color:B.t3}}>{fT(o.time)}</span><span>{o.tp}</span><span style={{color:B.t2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{o.items.map(i=>i.n).join("、")}</span><span style={{fontWeight:700,color:B.ac}}>{f$(o.total)}</span><span style={{fontSize:10}}>{o.pay}</span><Bg c={o.status==="已完成"?B.gn:B.ac}>{o.status}</Bg></div>)}{f.length===0&&<div style={{padding:36,textAlign:"center",color:B.t3}}>無符合條件的訂單</div>}</div>
+<div style={{marginTop:8,fontSize:11,color:B.t3}}>共 {f.length} 筆 · 總額 {f$(f.reduce((s,o)=>s+o.total,0))}</div></div>;}
+
+// ── Advanced Reports: Daily Closing / Cost / Cross-Store ──
+function BReports({orders}){const[vw,setVw]=useState("daily");
+const dn=orders.filter(o=>o.status==="已完成");
+const rv=dn.reduce((s,o)=>s+o.total,0);
+const tc=dn.reduce((s,o)=>s+o.items.reduce((ss,it)=>{const m=MENU.find(x=>x.id===it.id);return ss+(m?m.c*it.qty:0);},0),0);
+const pb={};dn.forEach(o=>{pb[o.pay]=(pb[o.pay]||0)+o.total;});
+const svT=dn.reduce((s,o)=>s+(o.svc||0),0);
+const dscT=dn.reduce((s,o)=>s+(o.disc||0),0);
+const tax=Math.round(rv*.05);
+const catRv={};dn.forEach(o=>o.items.forEach(it=>{catRv[it.cat]=(catRv[it.cat]||0)+it.tp*it.qty;}));
+// Hourly
+const hr=Array(24).fill(0);dn.forEach(o=>{hr[o.time.getHours()]+=o.total;});const mxH=Math.max(...hr,1);
+// Item ranking
+const ic={};dn.forEach(o=>o.items.forEach(it=>{if(!ic[it.n])ic[it.n]={n:it.n,e:it.e||"",q:0,r:0};ic[it.n].q+=it.qty;ic[it.n].r+=it.tp*it.qty;}));
+const ranking=Object.values(ic).sort((a,b)=>b.q-a.q);
+
+function expReport(){
+const r=[["項目","金額"],["營業收入(含稅)",rv],["食材成本",tc],["毛利",rv-tc],["毛利率(%)",rv?Math.round((rv-tc)/rv*100):0],["服務費收入",svT],["折扣支出",dscT],["稅額(5%)",tax],["",""],...Object.entries(pb).map(([m,a])=>[`付款-${m}`,a]),["",""],...ranking.map(r=>[`品項-${r.n}`,`${r.q}份/${r.r}元`])];
+const c=r.map(x=>x.join(",")).join("\n");const b=new Blob(["\uFEFF"+c],{type:"text/csv;charset=utf-8"});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=`report_${new Date().toISOString().slice(0,10)}.csv`;a.click();}
+
+return<div style={{padding:22}}>
+<div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}>
+<h2 style={{fontSize:20,fontWeight:900}}>📈 進階報表</h2>
+<Bt bg={B.gn+"20"} c={B.gn} sm oc={expReport}>📥 匯出報表CSV</Bt>
+</div>
+<div style={{display:"flex",gap:7,marginBottom:18}}>{[["daily","營業日報"],["cost","成本分析"],["cross","跨店報表"],["ranking","熱銷排行"]].map(([k,l])=><BC key={k} on={vw===k} oc={()=>setVw(k)}>{l}</BC>)}</div>
+
+{/* ── 營業日報/稅務 ── */}
+{vw==="daily"&&<div>
+<div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:10,marginBottom:18}}>
+{[{l:"營業收入",v:f$(rv),c:B.ac},{l:"服務費收入",v:f$(svT),c:B.bl},{l:"折扣支出",v:f$(dscT),c:B.rd},{l:"營業稅5%",v:f$(tax),c:B.og}].map((s,i)=>
+<div key={i} style={{background:B.s2,borderRadius:R.l,padding:14,border:`1px solid ${B.bd}`}}>
+<div style={{fontSize:10,color:B.t3}}>{s.l}</div>
+<div style={{fontSize:22,fontWeight:900,color:s.c,marginTop:3}}>{s.v}</div>
+</div>)}
+</div>
+{/* 付款方式明細 */}
+<div style={{background:B.s2,borderRadius:R.l,padding:16,border:`1px solid ${B.bd}`,marginBottom:16}}>
+<h3 style={{fontWeight:800,marginBottom:12,fontSize:14}}>💳 付款方式明細</h3>
+{Object.entries(pb).sort((a,b)=>b[1]-a[1]).map(([m,a])=>{const pct=rv?Math.round(a/rv*100):0;return<div key={m} style={{marginBottom:8}}>
+<div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:3}}><span style={{fontWeight:600}}>{m}</span><span style={{color:B.ac,fontWeight:700}}>{f$(a)} ({pct}%)</span></div>
+<div style={{height:6,background:B.s3,borderRadius:3}}><div style={{height:"100%",width:`${pct}%`,background:B.ac,borderRadius:3}}/></div>
+</div>})}
+</div>
+{/* 時段營收 */}
+<div style={{background:B.s2,borderRadius:R.l,padding:16,border:`1px solid ${B.bd}`}}>
+<h3 style={{fontWeight:800,marginBottom:12,fontSize:14}}>⏰ 時段營收分佈</h3>
+<div style={{display:"flex",alignItems:"end",gap:2,height:100}}>
+{hr.slice(6,22).map((v,i)=><div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:3}}>
+<div style={{width:"100%",height:Math.max(2,v/mxH*80),background:v>0?B.ac:B.s3,borderRadius:"2px 2px 0 0"}}/>
+<span style={{fontSize:8,color:B.t3}}>{6+i}</span>
+</div>)}
+</div>
+</div>
+{/* 日報摘要 */}
+<div style={{background:B.s2,borderRadius:R.l,padding:16,border:`1px solid ${B.bd}`,marginTop:16}}>
+<h3 style={{fontWeight:800,marginBottom:12,fontSize:14}}>📄 日結報表摘要</h3>
+<div style={{fontSize:12,color:B.t2,lineHeight:2}}>
+{[["營業日期",fD(new Date())],["訂單筆數",`${dn.length} 筆`],["營業收入(含稅)",f$(rv)],["營業稅額(5%)",f$(tax)],["未稅營收",f$(rv-tax)],["服務費收入",f$(svT)],["折扣支出",f$(dscT)],["食材成本",f$(tc)],["毛利",f$(rv-tc)],["毛利率",`${rv?Math.round((rv-tc)/rv*100):0}%`],["客單價",f$(dn.length?Math.round(rv/dn.length):0)]].map(([l,v])=>
+<div key={l} style={{display:"flex",justifyContent:"space-between",borderBottom:`1px solid ${B.bd}`,padding:"2px 0"}}><span>{l}</span><span style={{fontWeight:700,color:B.t1}}>{v}</span></div>
+)}
+</div>
+</div>
+</div>}
+
+{/* ── 成本分析 ── */}
+{vw==="cost"&&<div>
+<div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:18}}>
+{[{l:"食材成本",v:f$(tc),c:B.rd},{l:"毛利",v:f$(rv-tc),c:B.gn},{l:"毛利率",v:`${rv?Math.round((rv-tc)/rv*100):0}%`,c:B.ac}].map((s,i)=>
+<div key={i} style={{background:B.s2,borderRadius:R.l,padding:16,border:`1px solid ${B.bd}`}}>
+<div style={{fontSize:10,color:B.t3}}>{s.l}</div>
+<div style={{fontSize:24,fontWeight:900,color:s.c,marginTop:3}}>{s.v}</div>
+</div>)}
+</div>
+{/* 分類營收佔比 */}
+<div style={{background:B.s2,borderRadius:R.l,padding:16,border:`1px solid ${B.bd}`,marginBottom:16}}>
+<h3 style={{fontWeight:800,marginBottom:12,fontSize:14}}>📂 分類營收佔比</h3>
+{Object.entries(catRv).sort((a,b)=>b[1]-a[1]).map(([cat,r])=>{const pct=rv?Math.round(r/rv*100):0;return<div key={cat} style={{marginBottom:8}}>
+<div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:3}}><span style={{fontWeight:600}}>{cat}</span><span style={{color:B.ac}}>{f$(r)} ({pct}%)</span></div>
+<div style={{height:6,background:B.s3,borderRadius:3}}><div style={{height:"100%",width:`${pct}%`,background:CC[cat]||B.ac,borderRadius:3}}/></div>
+</div>})}
+</div>
+{/* 品項毛利排行 */}
+<div style={{background:B.s2,borderRadius:R.l,padding:16,border:`1px solid ${B.bd}`}}>
+<h3 style={{fontWeight:800,marginBottom:12,fontSize:14}}>💰 品項毛利排行</h3>
+{[...MENU].sort((a,b)=>(b.p-b.c)/b.p-(a.p-a.c)/a.p).slice(0,10).map(m=>{const mg=Math.round((m.p-m.c)/m.p*100);return<div key={m.id} style={{display:"flex",alignItems:"center",gap:8,padding:"6px 0",borderBottom:`1px solid ${B.bd}`}}>
+<span style={{fontSize:15}}>{m.e}</span>
+<span style={{flex:1,fontWeight:600,fontSize:12}}>{m.n}</span>
+<span style={{fontSize:11,color:B.t3}}>售{f$(m.p)}</span>
+<span style={{fontSize:11,color:B.rd}}>成本{f$(m.c)}</span>
+<span style={{fontWeight:700,color:mg>60?B.gn:mg>40?B.ac:B.rd}}>{mg}%</span>
+</div>})}
+</div>
+</div>}
+
+{/* ── 跨店合併報表 ── */}
+{vw==="cross"&&<div>
+<div style={{background:B.s2,borderRadius:R.l,padding:16,border:`1px solid ${B.bd}`,marginBottom:16}}>
+<h3 style={{fontWeight:800,marginBottom:14,fontSize:14}}>🏪 跨店營收比較</h3>
+{STORES.filter(s=>s.id!=="hq").map(store=>{
+const sr=dn.filter(o=>o.store===store.n);const sv=sr.reduce((s,o)=>s+o.total,0);const pc=rv?Math.round(sv/rv*100):0;
+return<div key={store.id} style={{marginBottom:14}}>
+<div style={{display:"flex",justifyContent:"space-between",marginBottom:4,fontSize:13}}>
+<span style={{fontWeight:700}}>{store.n}</span>
+<span style={{color:B.ac,fontWeight:700}}>{f$(sv)} ({pc}%)</span>
+</div>
+<div style={{height:8,background:B.s3,borderRadius:4}}><div style={{height:"100%",width:`${Math.max(pc,2)}%`,background:B.ac,borderRadius:4}}/></div>
+<div style={{fontSize:11,color:B.t3,marginTop:4}}>訂單: {sr.length} · 客單價: {f$(sr.length?Math.round(sv/sr.length):0)}</div>
+</div>})}
+<div style={{borderTop:`1px solid ${B.bd}`,paddingTop:10,marginTop:6}}>
+<div style={{display:"flex",justifyContent:"space-between",fontSize:16,fontWeight:800}}><span>合併營收</span><span style={{color:B.ac}}>{f$(rv)}</span></div>
+<div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:B.t3,marginTop:4}}><span>合併訂單數</span><span>{dn.length} 筆</span></div>
+</div>
+</div>
+{/* 跨店品類比較 */}
+<div style={{background:B.s2,borderRadius:R.l,padding:16,border:`1px solid ${B.bd}`}}>
+<h3 style={{fontWeight:800,marginBottom:12,fontSize:14}}>📊 各店分類銷售</h3>
+<div style={{fontSize:12,color:B.t3,marginBottom:12}}>（目前demo資料僅有交大店，實際使用時各店資料會獨立顯示）</div>
+{Object.entries(catRv).sort((a,b)=>b[1]-a[1]).map(([cat,r])=>
+<div key={cat} style={{display:"flex",justifyContent:"space-between",padding:"7px 0",borderBottom:`1px solid ${B.bd}`,fontSize:13}}>
+<span style={{fontWeight:600}}>{cat}</span>
+<span style={{fontWeight:700,color:CC[cat]||B.ac}}>{f$(r)}</span>
+</div>
+)}
+</div>
+</div>}
+
+{/* ── 熱銷排行 ── */}
+{vw==="ranking"&&<div style={{background:B.s2,borderRadius:R.l,padding:16,border:`1px solid ${B.bd}`}}>
+<h3 style={{fontWeight:800,marginBottom:14,fontSize:14}}>🏆 熱銷排行 TOP 10</h3>
+{ranking.length===0&&<div style={{color:B.t3,padding:20,textAlign:"center"}}>尚無資料</div>}
+{ranking.slice(0,10).map((r,i)=><div key={r.n} style={{display:"flex",alignItems:"center",gap:9,padding:"7px 0",borderBottom:`1px solid ${B.bd}`}}>
+<span style={{fontWeight:900,fontSize:15,color:i<3?B.ac:B.t3,minWidth:20}}>{i+1}</span>
+<span style={{fontSize:16}}>{r.e}</span>
+<span style={{flex:1,fontWeight:600,fontSize:13}}>{r.n}</span>
+<span style={{fontWeight:700,color:B.ac,fontSize:13}}>{r.q} 份</span>
+<span style={{fontWeight:600,color:B.t2,fontSize:12,minWidth:60,textAlign:"right"}}>{f$(r.r)}</span>
+</div>)}
+</div>}
+</div>;}
+
+// ── Members with prefs + topup ──
+function BMbrs({mbrs,setMbrs,notify}){const[q,setQ]=useState("");const[topup,setTopup]=useState(null);const[ta,setTa]=useState("");const[prefs,setPrefs]=useState(null);const fl=mbrs.filter(m=>!q||m.nm.includes(q)||m.ph.includes(q));const lc={"一般":B.t3,"銀卡":"#94a3b8","金卡":B.ac,"鑽石卡":B.pu};
+function doTopup(){if(!ta)return;setMbrs(p=>p.map(m=>m.id===topup.id?{...m,bal:m.bal+Number(ta)}:m));notify(`${topup.nm}儲值+${f$(+ta)}`);setTopup(null);setTa("");}
+return<div style={{padding:22}}><h2 style={{fontSize:20,fontWeight:900,marginBottom:18}}>👥 會員管理</h2><input value={q} onChange={e=>setQ(e.target.value)} style={{...bp(),marginBottom:14}} placeholder="🔍 搜尋..."/>
+{topup&&<BM oc={()=>setTopup(null)}><h3 style={{fontWeight:800,marginBottom:10}}>💰 儲值：{topup.nm}</h3><div style={{fontSize:12,color:B.t2,marginBottom:8}}>餘額：{f$(topup.bal)}</div><input type="number" value={ta} onChange={e=>setTa(e.target.value)} style={{...bp(),fontSize:18,fontWeight:700}} placeholder="金額"/><div style={{display:"flex",gap:5,marginTop:7}}>{[500,1000,2000].map(v=><Bt key={v} bg={B.s3} c={B.t1} sm oc={()=>setTa(String(v))}>${v}</Bt>)}</div><div style={{display:"flex",gap:8,marginTop:14}}><Bt bg="transparent" c={B.t3} oc={()=>setTopup(null)} sx={{border:`1px solid ${B.bd}`}}>取消</Bt><Bt bg={B.gn} c="#fff" sx={{flex:1}} oc={doTopup}>確認</Bt></div></BM>}
+{prefs&&<BM oc={()=>setPrefs(null)}><h3 style={{fontWeight:800,marginBottom:10}}>📊 {prefs.nm} 消費偏好</h3><div style={{fontSize:12,color:B.t2,marginBottom:8}}>{prefs.vis}次到訪 · {f$(prefs.sp)}</div>{Object.entries(prefs.pf||{}).sort((a,b)=>b[1]-a[1]).map(([n,c])=>{const mx=Math.max(...Object.values(prefs.pf||{}),1);return<div key={n} style={{marginBottom:7}}><div style={{display:"flex",justifyContent:"space-between",fontSize:12,marginBottom:2}}><span style={{fontWeight:600}}>{n}</span><span style={{color:B.ac}}>{c}次</span></div><div style={{height:5,background:B.s3,borderRadius:3}}><div style={{height:"100%",width:`${c/mx*100}%`,background:B.ac,borderRadius:3}}/></div></div>})}{Object.keys(prefs.pf||{}).length===0&&<div style={{color:B.t3,textAlign:"center",padding:18}}>尚無紀錄</div>}</BM>}
+<div style={{background:B.s2,borderRadius:R.l,border:`1px solid ${B.bd}`,overflow:"hidden"}}><div style={{display:"grid",gridTemplateColumns:"42px 65px 95px 50px 48px 50px 55px 65px 1fr",padding:"7px 10px",background:B.s3,fontSize:9,fontWeight:700,color:B.t3}}><span>ID</span><span>姓名</span><span>電話</span><span>等級</span><span>點數</span><span>儲值</span><span>到訪</span><span>消費</span><span>操作</span></div>{fl.map(m=>{const ib=m.bd?.slice(0,2)===gM();return<div key={m.id} style={{display:"grid",gridTemplateColumns:"42px 65px 95px 50px 48px 50px 55px 65px 1fr",padding:"8px 10px",borderBottom:`1px solid ${B.bd}`,fontSize:11,alignItems:"center"}}><span style={{color:B.t3}}>{m.id}</span><span style={{fontWeight:700}}>{m.nm}{ib&&"🎂"}</span><span style={{color:B.t2}}>{m.ph}</span><Bg c={lc[m.lv]}>{m.lv}</Bg><span style={{color:B.ac,fontWeight:700}}>{m.pts}</span><span style={{color:B.gn,fontWeight:700}}>{f$(m.bal)}</span><span>{m.vis}</span><span style={{fontWeight:700}}>{f$(m.sp)}</span><div style={{display:"flex",gap:3}}><Bt bg={B.gn+"20"} c={B.gn} sm oc={()=>setTopup(m)}>儲值</Bt><Bt bg={B.bl+"20"} c={B.bl} sm oc={()=>setPrefs(m)}>偏好</Bt></div></div>})}</div></div>;}
+
+// ── Coupons ──
+function BCpns({cpns,setCpns,notify}){const[showAdd,setShowAdd]=useState(false);const[nw,setNw]=useState({nm:"",tp:"percent",v:10,mn:0,exp:"2026-12-31",tot:100});
+function add(){if(!nw.nm){notify("輸入名稱","err");return;}setCpns(p=>[...p,{id:`CP${String(p.length+1).padStart(2,"0")}`,nm:nw.nm,tp:nw.tp,v:+nw.v,mn:+nw.mn,exp:nw.exp,tot:+nw.tot,used:0,on:true}]);setShowAdd(false);notify("已新增");}
+return<div style={{padding:22}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}><h2 style={{fontSize:20,fontWeight:900}}>🎟️ 優惠券</h2><Bt bg={B.ac} oc={()=>setShowAdd(true)}>+ 新增</Bt></div>{showAdd&&<BM oc={()=>setShowAdd(false)}><h3 style={{fontWeight:800,marginBottom:14}}>新增優惠券</h3><div style={{marginBottom:8}}><div style={{fontSize:11,color:B.t3,marginBottom:3}}>名稱</div><input value={nw.nm} onChange={e=>setNw(p=>({...p,nm:e.target.value}))} style={bp()}/></div><div style={{marginBottom:8}}><div style={{fontSize:11,color:B.t3,marginBottom:3}}>類型</div><div style={{display:"flex",gap:5}}>{[["percent","%折扣"],["fixed","$折抵"]].map(([k,l])=><BC key={k} on={nw.tp===k} oc={()=>setNw(p=>({...p,tp:k}))}>{l}</BC>)}</div></div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:8}}><div><div style={{fontSize:11,color:B.t3,marginBottom:3}}>值</div><input type="number" value={nw.v} onChange={e=>setNw(p=>({...p,v:e.target.value}))} style={bp()}/></div><div><div style={{fontSize:11,color:B.t3,marginBottom:3}}>低消</div><input type="number" value={nw.mn} onChange={e=>setNw(p=>({...p,mn:e.target.value}))} style={bp()}/></div></div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:8}}><div><div style={{fontSize:11,color:B.t3,marginBottom:3}}>到期</div><input type="date" value={nw.exp} onChange={e=>setNw(p=>({...p,exp:e.target.value}))} style={bp()}/></div><div><div style={{fontSize:11,color:B.t3,marginBottom:3}}>數量</div><input type="number" value={nw.tot} onChange={e=>setNw(p=>({...p,tot:e.target.value}))} style={bp()}/></div></div><div style={{display:"flex",gap:8,marginTop:14}}><Bt bg="transparent" c={B.t3} oc={()=>setShowAdd(false)} sx={{border:`1px solid ${B.bd}`}}>取消</Bt><Bt bg={B.ac} sx={{flex:1}} oc={add}>確認</Bt></div></BM>}<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(230px,1fr))",gap:12}}>{cpns.map(c=><div key={c.id} style={{background:B.s2,borderRadius:R.l,padding:14,border:`1px solid ${c.on?B.ac+"30":B.bd}`,opacity:c.on?1:.5}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}><span style={{fontWeight:800,fontSize:13}}>{c.nm}</span><Bg c={c.on?B.gn:B.rd}>{c.on?"啟用":"停用"}</Bg></div><div style={{fontSize:20,fontWeight:900,color:B.ac,marginBottom:7}}>{c.tp==="percent"?`${c.v}% OFF`:`-${f$(c.v)}`}</div><div style={{fontSize:11,color:B.t3}}>低消:{c.mn>0?f$(c.mn):"無"} · 到期:{c.exp} · 用:{c.used}/{c.tot}</div><div style={{height:5,background:B.s3,borderRadius:3,marginTop:7}}><div style={{height:"100%",width:`${c.used/c.tot*100}%`,background:B.ac,borderRadius:3}}/></div><Bt bg={c.on?B.rd+"20":B.gn+"20"} c={c.on?B.rd:B.gn} sm sx={{marginTop:8}} oc={()=>setCpns(p=>p.map(x=>x.id===c.id?{...x,on:!x.on}:x))}>{c.on?"停用":"啟用"}</Bt></div>)}</div></div>;}
+
+// ── Inventory ──
+function BInv({inv,setInv,notify}){const[showR,setShowR]=useState(null);const[rq,setRq]=useState("");const low=inv.filter(i=>i.sk<=i.sf);
+function rs(){if(!rq)return;setInv(p=>p.map(i=>i.id===showR.id?{...i,sk:i.sk+Number(rq)}:i));notify(`${showR.nm}+${rq}`);setShowR(null);setRq("");}
+return<div style={{padding:22}}><h2 style={{fontSize:20,fontWeight:900,marginBottom:18}}>📦 庫存管理</h2>{low.length>0&&<div style={{background:B.rd+"12",border:`1px solid ${B.rd}25`,borderRadius:R.m,padding:12,marginBottom:14}}><span style={{color:B.rd,fontWeight:700}}>⚠️{low.length}項低庫存</span></div>}{showR&&<BM oc={()=>setShowR(null)}><h3 style={{fontWeight:800,marginBottom:10}}>補貨：{showR.nm}</h3><div style={{fontSize:12,color:B.t2,marginBottom:7}}>庫存:{showR.sk}{showR.u} · 供應商:{showR.sp}</div><input type="number" value={rq} onChange={e=>setRq(e.target.value)} style={{...bp(),fontSize:18,fontWeight:700}} placeholder="數量"/><div style={{display:"flex",gap:8,marginTop:14}}><Bt bg="transparent" c={B.t3} oc={()=>setShowR(null)} sx={{border:`1px solid ${B.bd}`}}>取消</Bt><Bt bg={B.gn} c="#fff" sx={{flex:1}} oc={rs}>確認</Bt></div></BM>}<div style={{background:B.s2,borderRadius:R.l,border:`1px solid ${B.bd}`,overflow:"hidden"}}><div style={{display:"grid",gridTemplateColumns:"40px 1fr 40px 65px 45px 60px 70px 55px",padding:"7px 10px",background:B.s3,fontSize:9,fontWeight:700,color:B.t3}}><span>ID</span><span>品名</span><span>單位</span><span>庫存</span><span>安全</span><span>成本</span><span>供應商</span><span>操作</span></div>{inv.map(i=>{const il=i.sk<=i.sf;return<div key={i.id} style={{display:"grid",gridTemplateColumns:"40px 1fr 40px 65px 45px 60px 70px 55px",padding:"8px 10px",borderBottom:`1px solid ${B.bd}`,fontSize:11,alignItems:"center"}}><span style={{color:B.t3}}>{i.id}</span><span style={{fontWeight:700}}>{i.nm}</span><span style={{color:B.t3}}>{i.u}</span><span style={{fontWeight:800,color:il?B.rd:B.gn}}>{i.sk}{il?"⚠️":""}</span><span style={{color:B.t3}}>{i.sf}</span><span>{f$(i.cs)}</span><span style={{fontSize:9,color:B.t2}}>{i.sp}</span><Bt bg={B.bl+"20"} c={B.bl} sm oc={()=>setShowR(i)}>補貨</Bt></div>})}</div></div>;}
+
+// ── Staff ──
+function BStaff(){const sc={"在班":B.gn,"休息":B.ac,"下班":B.t3};
+return<div style={{padding:22}}><h2 style={{fontSize:20,fontWeight:900,marginBottom:18}}>🧑‍💼 員工管理</h2><div style={{background:B.s2,borderRadius:R.l,border:`1px solid ${B.bd}`,overflow:"hidden"}}>{EMPS.map(e=><div key={e.id} style={{display:"grid",gridTemplateColumns:"50px 80px 60px 100px 65px 60px",padding:"10px 12px",borderBottom:`1px solid ${B.bd}`,fontSize:12,alignItems:"center"}}><span style={{color:B.t3}}>{e.id}</span><span style={{fontWeight:700}}>{e.nm}</span><span>{e.rl}</span><span style={{color:B.t2}}>{e.st}</span><span style={{fontWeight:700}}>{f$(e.rt)}</span><Bg c={sc[e.ss]}>{e.ss}</Bg></div>)}</div></div>;}
+
+// ── Settings ──
+function BSet(){return<div style={{padding:22}}><h2 style={{fontSize:20,fontWeight:900,marginBottom:18}}>⚙️ 設定</h2><div style={{background:`linear-gradient(135deg,${B.ac}15,${B.ac}05)`,borderRadius:R.l,padding:18,border:`1px solid ${B.ac}30`,marginBottom:18,display:"flex",justifyContent:"space-between",alignItems:"center"}}><div><div style={{fontSize:12,color:B.t3}}>版本</div><div style={{fontSize:22,fontWeight:900,color:B.ac}}>{VERSION.full}</div></div><div style={{textAlign:"right"}}><div style={{fontSize:26,fontWeight:900,color:B.ac}}>{CHANGELOG.length}</div><div style={{fontSize:10,color:B.t3}}>版本紀錄</div></div></div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}>{[{t:"門市資訊",i:["店名: 義早 交大店","地址: 新竹市東區","統編: 12345678"]},{t:"營業設定",i:["時間: 06:00-22:00","桌數: 12","服務費: 可開關10%"]},{t:"收據",i:["抬頭: 義早早午餐","電子發票: 待串接"]},{t:"帳號",i:["管理員: ****","店長: 全功能","外場: 點餐/桌位"]}].map(s=><div key={s.t} style={{background:B.s2,borderRadius:R.l,padding:16,border:`1px solid ${B.bd}`}}><h3 style={{fontWeight:800,marginBottom:12,fontSize:14}}>{s.t}</h3>{s.i.map((x,i)=><div key={i} style={{padding:"6px 0",borderBottom:i<s.i.length-1?`1px solid ${B.bd}`:"none",fontSize:12,color:B.t2}}>{x}</div>)}</div>)}</div></div>;}
+
+// ── Changelog ──
+function BLog(){return<div style={{padding:22}}><h2 style={{fontSize:20,fontWeight:900,marginBottom:3}}>📝 版本紀錄</h2><div style={{fontSize:12,color:B.t3,marginBottom:18}}>{VERSION.full}</div><div style={{position:"relative"}}><div style={{position:"absolute",left:17,top:0,bottom:0,width:2,background:B.bd}}/>{CHANGELOG.map((e,idx)=>{const ti=CTM[e.type]||CTM.feature;return<div key={e.build} style={{display:"flex",gap:14,marginBottom:18,position:"relative"}}><div style={{width:36,height:36,borderRadius:"50%",flexShrink:0,background:idx===0?ti.c:B.s3,border:`3px solid ${idx===0?ti.c:B.bd}`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,zIndex:1}}>{ti.i}</div><div style={{flex:1,background:B.s2,borderRadius:R.l,padding:14,border:`1px solid ${idx===0?ti.c+"40":B.bd}`}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:7,flexWrap:"wrap",gap:5}}><div style={{display:"flex",alignItems:"center",gap:6}}><span style={{fontSize:15,fontWeight:900}}>{e.version}</span><span style={{padding:"2px 7px",borderRadius:8,fontSize:9,fontWeight:700,background:ti.c+"18",color:ti.c}}>{ti.l}</span>{idx===0&&<span style={{padding:"2px 7px",borderRadius:8,fontSize:8,fontWeight:700,background:B.ac+"20",color:B.ac}}>CURRENT</span>}</div><span style={{fontSize:10,color:B.t3}}>Build {e.build} · {e.date}</span></div><div style={{fontSize:13,fontWeight:800,marginBottom:8}}>{e.title}</div><div style={{background:B.s3,borderRadius:R.m,padding:10}}>{e.changes.map((c,ci)=><div key={ci} style={{display:"flex",gap:6,padding:"2px 0",borderBottom:ci<e.changes.length-1?`1px solid ${B.bd}`:"none",fontSize:11,color:B.t2}}><span style={{color:ti.c,flexShrink:0}}>●</span><span>{c}</span></div>)}</div></div></div>})}</div></div>;}
+
+// ═══ SHARED ═══
+function Ml({children,oc,w}){return<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.65)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000}} onClick={oc}><div style={{background:F.s1,borderRadius:R.x,padding:20,width:w?420:340,maxHeight:"90vh",overflowY:"auto",border:`1px solid ${F.bd}`}} onClick={e=>e.stopPropagation()}>{children}</div></div>}
+function BM({children,oc}){return<div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.65)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000}} onClick={oc}><div style={{background:B.s1,borderRadius:R.x,padding:20,width:380,maxHeight:"90vh",overflowY:"auto",border:`1px solid ${B.bd}`}} onClick={e=>e.stopPropagation()}>{children}</div></div>}
+function Bt({children,bg,c="#000",sm,sx={},oc,...p}){return<button onClick={oc} style={{padding:sm?"4px 9px":"9px 14px",borderRadius:R.m,border:"none",background:bg,color:c,fontWeight:700,fontSize:sm?10:13,cursor:"pointer",fontFamily:ft,...sx}} {...p}>{children}</button>}
+function Ch({children,on,oc,style:sx={}}){return<button onClick={oc} style={{padding:"5px 11px",borderRadius:18,border:`1.5px solid ${on?F.ac:F.bd}`,background:on?F.ac+"18":"transparent",color:on?F.ac:F.t2,cursor:"pointer",fontWeight:600,fontSize:11,fontFamily:ft,...sx}}>{children}</button>}
+function BC({children,on,oc}){return<button onClick={oc} style={{padding:"5px 11px",borderRadius:18,border:`1.5px solid ${on?B.ac:B.bd}`,background:on?B.ac+"15":"transparent",color:on?B.ac:B.t3,cursor:"pointer",fontWeight:600,fontSize:11,fontFamily:ft}}>{children}</button>}
+function Bg({children,c}){return<span style={{display:"inline-block",padding:"2px 7px",borderRadius:9,background:c+"18",color:c,fontWeight:700,fontSize:9}}>{children}</span>}
+function QB({children,oc}){return<button onClick={oc} style={{width:20,height:20,borderRadius:5,border:`1px solid ${F.bd}`,background:F.s2,color:F.t1,cursor:"pointer",fontFamily:ft,fontSize:12,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center"}}>{children}</button>}
+function Sc({t,children}){return<div style={{marginBottom:12}}><div style={{fontSize:12,color:F.t3,marginBottom:5}}>{t}</div>{children}</div>}
+function RW({l,v,c}){return<div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:c||F.t2}}><span>{l}</span><span>{v}</span></div>}
+function ip(w="100%"){return{width:w,padding:"8px 10px",borderRadius:R.m,border:`1px solid ${F.bd}`,background:F.s2,color:F.t1,fontSize:12,outline:"none",fontFamily:ft,boxSizing:"border-box"}}
+function bp(w="100%"){return{width:w,padding:"8px 10px",borderRadius:R.m,border:`1px solid ${B.bd}`,background:B.s2,color:B.t1,fontSize:12,outline:"none",fontFamily:ft,boxSizing:"border-box"}}
+
+ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+</script>
+</body>
+</html>
